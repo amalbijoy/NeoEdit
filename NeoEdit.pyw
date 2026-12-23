@@ -1,138 +1,245 @@
 # Importing Required libraries & Modules
-from tkinter import *
-from tkinter import messagebox
-from tkinter import filedialog
 import base64
-from fpdf import FPDF
-import re
+import binascii
+import tkinter as tk
+from tkinter import filedialog, messagebox
+
 
 # Defining NeoEdit Class
 class NeoEdit:
     # Defining Constructor
-    def __init__(self,root):
+    def __init__(self, root):
         # Assigning root
         self.root = root
-        # Title of the window
-        self.root.title("NeoEdit")
+        self._is_aqua = self.root.tk.call("tk", "windowingsystem") == "aqua"
+        accel_mod = "Cmd" if self._is_aqua else "Ctrl"
         # Window Geometry
         self.root.geometry("1200x700+200+150")
-        # Initializing filename
+        self.root.protocol("WM_DELETE_WINDOW", self.exit)
+        # Initializing state
         self.filename = None
+        self._find_window = None
+        self._find_entry = None
         # Declaring Title variable
-        self.title = StringVar()
+        self.title = tk.StringVar()
         # Declaring Status variable
-        self.status = StringVar()
+        self.status = tk.StringVar()
         # Creating Titlebar
-        self.titlebar = Label(self.root,textvariable=self.title,font=("times new roman",15,"bold"),bd=2,relief=GROOVE)
-        self.titlebar.pack(side=TOP,fill=BOTH)
-        self.settitle()
+        self.titlebar = tk.Label(self.root, textvariable=self.title, font=("times new roman", 15, "bold"), bd=2, relief=tk.GROOVE)
+        self.titlebar.pack(side=tk.TOP, fill=tk.BOTH)
         # Creating Statusbar
-        self.statusbar = Label(self.root,textvariable=self.status,font=("times new roman",15,"bold"),bd=2,relief=GROOVE)
-        self.statusbar.pack(side=BOTTOM,fill=BOTH)
+        self.statusbar = tk.Label(self.root, textvariable=self.status, font=("times new roman", 15, "bold"), bd=2, relief=tk.GROOVE)
+        self.statusbar.pack(side=tk.BOTTOM, fill=tk.BOTH)
         self.status.set("Welcome To NeoEdit")
         # Creating Menubar
-        self.menubar = Menu(self.root,font=("times new roman",15,"bold"),activebackground="skyblue")
+        self.menubar = tk.Menu(self.root, font=("times new roman", 15, "bold"), activebackground="skyblue")
         self.root.config(menu=self.menubar)
         # Creating File Menu
-        self.filemenu = Menu(self.menubar,font=("times new roman",12,"bold"),activebackground="skyblue",tearoff=0)
-        self.filemenu.add_command(label="New",accelerator="Ctrl+N",command=self.newfile)
-        self.filemenu.add_command(label="Open",accelerator="Ctrl+O",command=self.openfile)
-        self.filemenu.add_command(label="Save",accelerator="Ctrl+S",command=self.savefile)
-        self.filemenu.add_command(label="Save As",accelerator="Ctrl+Shift+S",command=self.saveasfile)
+        self.filemenu = tk.Menu(self.menubar, font=("times new roman", 12, "bold"), activebackground="skyblue", tearoff=0)
+        self.filemenu.add_command(label="New", accelerator=f"{accel_mod}+N", command=self.newfile)
+        self.filemenu.add_command(label="Open", accelerator=f"{accel_mod}+O", command=self.openfile)
+        self.filemenu.add_command(label="Save", accelerator=f"{accel_mod}+S", command=self.savefile)
+        self.filemenu.add_command(label="Save As", accelerator=f"{accel_mod}+Shift+S", command=self.saveasfile)
         self.filemenu.add_separator()
-        self.filemenu.add_command(label="Export as PDF",command=self.export_pdf)
+        self.filemenu.add_command(label="Export as PDF", command=self.export_pdf)
         self.filemenu.add_separator()
-        self.filemenu.add_command(label="Exit",accelerator="Ctrl+Q",command=self.exit)
+        self.filemenu.add_command(label="Exit", accelerator=f"{accel_mod}+Q", command=self.exit)
         self.menubar.add_cascade(label="File", menu=self.filemenu)
         # Creating Edit Menu
-        self.editmenu = Menu(self.menubar,font=("times new roman",12,"bold"),activebackground="skyblue",tearoff=0)
-        self.editmenu.add_command(label="Cut",accelerator="Ctrl+X",command=self.cut)
-        self.editmenu.add_command(label="Copy",accelerator="Ctrl+C",command=self.copy)
-        self.editmenu.add_command(label="Paste",accelerator="Ctrl+V",command=self.paste)
+        self.editmenu = tk.Menu(self.menubar, font=("times new roman", 12, "bold"), activebackground="skyblue", tearoff=0)
+        self.editmenu.add_command(label="Cut", accelerator=f"{accel_mod}+X", command=self.cut)
+        self.editmenu.add_command(label="Copy", accelerator=f"{accel_mod}+C", command=self.copy)
+        self.editmenu.add_command(label="Paste", accelerator=f"{accel_mod}+V", command=self.paste)
         self.editmenu.add_separator()
-        self.editmenu.add_command(label="Undo",accelerator="Ctrl+Z",command=self.undo)
-        self.editmenu.add_command(label="Redo",accelerator="Ctrl+Y",command=self.redo)
+        self.editmenu.add_command(label="Undo", accelerator=f"{accel_mod}+Z", command=self.undo)
+        self.editmenu.add_command(label="Redo", accelerator=f"{accel_mod}+Y", command=self.redo)
         self.editmenu.add_separator()
-        self.editmenu.add_command(label="Find/Replace",accelerator="Ctrl+F",command=self.find_replace)
+        self.editmenu.add_command(label="Find/Replace", accelerator=f"{accel_mod}+F", command=self.find_replace)
         self.menubar.add_cascade(label="Edit", menu=self.editmenu)
         # Creating Tools Menu
-        self.toolsmenu = Menu(self.menubar,font=("times new roman",12,"bold"),activebackground="skyblue",tearoff=0)
-        self.toolsmenu.add_command(label="Base64 Encode",command=self.encode_base64)
-        self.toolsmenu.add_command(label="Base64 Decode",command=self.decode_base64)
+        self.toolsmenu = tk.Menu(self.menubar, font=("times new roman", 12, "bold"), activebackground="skyblue", tearoff=0)
+        self.toolsmenu.add_command(label="Base64 Encode", command=self.encode_base64)
+        self.toolsmenu.add_command(label="Base64 Decode", command=self.decode_base64)
         self.menubar.add_cascade(label="Tools", menu=self.toolsmenu)
         # Creating Help Menu
-        self.helpmenu = Menu(self.menubar,font=("times new roman",12,"bold"),activebackground="skyblue",tearoff=0)
-        self.helpmenu.add_command(label="About",command=self.infoabout)
+        self.helpmenu = tk.Menu(self.menubar, font=("times new roman", 12, "bold"), activebackground="skyblue", tearoff=0)
+        self.helpmenu.add_command(label="About", command=self.infoabout)
         self.menubar.add_cascade(label="Help", menu=self.helpmenu)
         # Creating Scrollbar
-        scrol_y = Scrollbar(self.root,orient=VERTICAL)
-        self.txtarea = Text(self.root,yscrollcommand=scrol_y.set,font=("times new roman",15,"bold"),state="normal",relief=GROOVE,undo=True)
-        scrol_y.pack(side=RIGHT,fill=Y)
+        scrol_y = tk.Scrollbar(self.root, orient=tk.VERTICAL)
+        self.txtarea = tk.Text(self.root, yscrollcommand=scrol_y.set, font=("times new roman", 15, "bold"), state="normal", relief=tk.GROOVE, undo=True)
+        scrol_y.pack(side=tk.RIGHT, fill=tk.Y)
         scrol_y.config(command=self.txtarea.yview)
-        self.txtarea.pack(fill=BOTH,expand=1)
+        self.txtarea.pack(fill=tk.BOTH, expand=1)
+        self.txtarea.bind("<<Modified>>", self._on_modified)
+        self.settitle()
         self.shortcuts()
-    # Title setting method
+        self.txtarea.focus_set()
+
+    # Dirty-state & title helpers
+    def is_modified(self):
+        return bool(self.txtarea.edit_modified())
+
+    def _on_modified(self, *args):
+        self.settitle()
+
     def settitle(self):
+        marker = "*" if self.is_modified() else ""
         if self.filename:
-            self.title.set(self.filename)
+            display = f"{marker}{self.filename}"
+            window_title = f"{marker}{self.filename} - NeoEdit"
         else:
-            self.title.set("Untitled - NeoEdit")
+            display = f"{marker}Untitled - NeoEdit"
+            window_title = display
+        self.title.set(display)
+        self.root.title(window_title)
+
+    def _replace_buffer(self, new_text):
+        prev_autoseparators = self.txtarea.cget("autoseparators")
+        self.txtarea.configure(autoseparators=False)
+        try:
+            self.txtarea.edit_separator()
+            self.txtarea.delete("1.0", tk.END)
+            if new_text:
+                self.txtarea.insert("1.0", new_text)
+            self.txtarea.edit_separator()
+        finally:
+            self.txtarea.configure(autoseparators=prev_autoseparators)
+        self.settitle()
+
+    def _confirm_discard_changes(self):
+        if not self.is_modified():
+            return True
+        choice = messagebox.askyesnocancel(
+            "Unsaved Changes",
+            "Do you want to save changes before continuing?",
+            parent=self.root,
+        )
+        if choice is None:
+            return False
+        if choice:
+            return self._save_file()
+        return True
+
+    def _write_file(self, path):
+        try:
+            data = self.txtarea.get("1.0", "end-1c")
+            data.encode("utf-8")
+            with open(path, "w", encoding="utf-8") as outfile:
+                outfile.write(data)
+        except Exception as e:
+            self.status.set("Failed to Save File")
+            messagebox.showerror("Exception", e, parent=self.root)
+            return False
+        self.filename = path
+        self.txtarea.edit_modified(False)
+        self.settitle()
+        self.status.set("Saved Successfully")
+        return True
+
+    def _save_file(self):
+        if self.filename:
+            return self._write_file(self.filename)
+        return self._save_as_file()
+
+    def _save_as_file(self):
+        try:
+            target = filedialog.asksaveasfilename(
+                parent=self.root,
+                title="Save file As",
+                defaultextension=".txt",
+                initialfile="Untitled.txt",
+                filetypes=(("All Files", "*.*"), ("Text Files", "*.txt"), ("Python Files", "*.py")),
+            )
+        except Exception as e:
+            self.status.set("Failed to Save File")
+            messagebox.showerror("Exception", e, parent=self.root)
+            return False
+        if not target:
+            return False
+        return self._write_file(target)
+
     # File Ops
-    def newfile(self,*args):
-        self.txtarea.delete("1.0",END)
+    def newfile(self, *args):
+        if not self._confirm_discard_changes():
+            return "break"
+        self.txtarea.delete("1.0", tk.END)
+        self.txtarea.edit_reset()
+        self.txtarea.edit_modified(False)
         self.filename = None
         self.settitle()
         self.status.set("New File Created")
         return "break"
-    def openfile(self,*args):
+
+    def openfile(self, *args):
+        if not self._confirm_discard_changes():
+            return "break"
         try:
-            selected_file = filedialog.askopenfilename(title = "Select file",filetypes = (("All Files","*.*"),("Text Files","*.txt"),("Python Files","*.py")))
-            if selected_file:
-                with open(selected_file,"r",encoding="utf-8") as infile:
-                    content = infile.read()
-                self.txtarea.delete("1.0",END)
-                self.txtarea.insert(END,content)
-                self.filename = selected_file
-                self.settitle()
-                self.status.set("Opened Successfully")
+            selected_file = filedialog.askopenfilename(
+                parent=self.root,
+                title="Select file",
+                filetypes=(("All Files", "*.*"), ("Text Files", "*.txt"), ("Python Files", "*.py")),
+            )
+            if not selected_file:
+                return "break"
+            with open(selected_file, "r", encoding="utf-8") as infile:
+                content = infile.read()
+        except UnicodeDecodeError as e:
+            self.status.set("Failed to Open File (Not UTF-8)")
+            messagebox.showerror(
+                "Open File Error",
+                f"Could not decode file as UTF-8:\n{e}",
+                parent=self.root,
+            )
+            return "break"
         except Exception as e:
-            messagebox.showerror("Exception",e)
+            self.status.set("Failed to Open File")
+            messagebox.showerror("Exception", e, parent=self.root)
+            return "break"
+        self.txtarea.delete("1.0", tk.END)
+        self.txtarea.insert("1.0", content)
+        self.txtarea.mark_set(tk.INSERT, "1.0")
+        self.txtarea.see("1.0")
+        self.txtarea.edit_reset()
+        self.txtarea.edit_modified(False)
+        self.filename = selected_file
+        self.settitle()
+        self.status.set("Opened Successfully")
         return "break"
-    def savefile(self,*args):
-        try:
-            if self.filename:
-                data = self.txtarea.get("1.0","end-1c")
-                with open(self.filename,"w",encoding="utf-8") as outfile:
-                    outfile.write(data)
-                self.settitle()
-                self.status.set("Saved Successfully")
-            else:
-                self.saveasfile()
-        except Exception as e:
-            messagebox.showerror("Exception",e)
+
+    def savefile(self, *args):
+        self._save_file()
         return "break"
-    def saveasfile(self,*args):
-        try:
-            untitledfile = filedialog.asksaveasfilename(title = "Save file As",defaultextension=".txt",initialfile = "Untitled.txt",filetypes = (("All Files","*.*"),("Text Files","*.txt"),("Python Files","*.py")))
-            if untitledfile:
-                data = self.txtarea.get("1.0","end-1c")
-                with open(untitledfile,"w",encoding="utf-8") as outfile:
-                    outfile.write(data)
-                self.filename = untitledfile
-                self.settitle()
-                self.status.set("Saved Successfully")
-        except Exception as e:
-            messagebox.showerror("Exception",e)
+
+    def saveasfile(self, *args):
+        self._save_as_file()
         return "break"
+
     def export_pdf(self):
         try:
-            text = self.txtarea.get("1.0","end-1c")
-            pdf_filename = filedialog.asksaveasfilename(defaultextension=".pdf", initialfile="Document.pdf", filetypes=[("PDF Files", "*.pdf")])
+            from fpdf import FPDF
+        except ImportError:
+            self.status.set("PDF Export Unavailable (Missing fpdf2)")
+            messagebox.showerror(
+                "Missing Dependency",
+                "PDF export requires fpdf2. Install it with: python -m pip install fpdf2",
+                parent=self.root,
+            )
+            return
+        try:
+            text = self.txtarea.get("1.0", "end-1c")
+            pdf_filename = filedialog.asksaveasfilename(
+                parent=self.root,
+                title="Export as PDF",
+                defaultextension=".pdf",
+                initialfile="Document.pdf",
+                filetypes=[("PDF Files", "*.pdf")],
+            )
             if pdf_filename:
                 pdf = FPDF()
                 pdf.add_page()
-                pdf.set_font("Arial", size=12)
-                for line in text.split('\n'):
+                pdf.set_font("Helvetica", size=12)
+                for line in text.split("\n"):
                     safe_line = line.encode("latin-1", "replace").decode("latin-1")
                     if safe_line:
                         pdf.set_x(pdf.l_margin)
@@ -142,97 +249,181 @@ class NeoEdit:
                 pdf.output(pdf_filename)
                 self.status.set("Exported to PDF Successfully")
         except Exception as e:
-            messagebox.showerror("Exception",e)
-    def exit(self,*args):
-        op = messagebox.askyesno("WARNING","Your Unsaved Data May be Lost!!")
-        if op>0:
-            self.root.destroy()
+            self.status.set("PDF Export Failed")
+            messagebox.showerror("Exception", e, parent=self.root)
+
+    def exit(self, *args):
+        if not self._confirm_discard_changes():
+            return "break"
+        self.root.destroy()
         return "break"
+
     # Edit Ops
-    def cut(self,*args):
+    def cut(self, *args):
         self.txtarea.event_generate("<<Cut>>")
         return "break"
-    def copy(self,*args):
+
+    def copy(self, *args):
         self.txtarea.event_generate("<<Copy>>")
         return "break"
-    def paste(self,*args):
+
+    def paste(self, *args):
         self.txtarea.event_generate("<<Paste>>")
         return "break"
-    def undo(self,*args):
+
+    def undo(self, *args):
         try:
             self.txtarea.edit_undo()
+            self.settitle()
             self.status.set("Undo Successful")
-        except Exception:
+        except tk.TclError:
             self.status.set("Nothing to Undo")
         return "break"
-    def redo(self,*args):
+
+    def redo(self, *args):
         try:
             self.txtarea.edit_redo()
+            self.settitle()
             self.status.set("Redo Successful")
-        except Exception:
+        except tk.TclError:
             self.status.set("Nothing to Redo")
         return "break"
-    def find_replace(self,*args):
-        def do_find_replace():
+
+    def find_replace(self, *args):
+        if self._find_window is not None and self._find_window.winfo_exists():
+            self._find_window.deiconify()
+            self._find_window.lift()
+            if self._find_entry is not None and self._find_entry.winfo_exists():
+                self._find_entry.focus_set()
+            return "break"
+
+        findwin = tk.Toplevel(self.root)
+        findwin.title("Find/Replace")
+        findwin.transient(self.root)
+        findwin.resizable(False, False)
+
+        def close_find(*_args):
+            if self._find_window is findwin:
+                self._find_window = None
+                self._find_entry = None
+            if findwin.winfo_exists():
+                findwin.destroy()
+            if self.txtarea.winfo_exists():
+                self.txtarea.focus_set()
+            return "break"
+
+        def do_find_replace(*_args):
             find_txt = find_entry.get()
             if not find_txt:
                 messagebox.showwarning("Find/Replace", "Please enter text to find.", parent=findwin)
-                return
+                find_entry.focus_set()
+                return "break"
             replace_txt = replace_entry.get()
-            full_text = self.txtarea.get("1.0","end-1c")
+            full_text = self.txtarea.get("1.0", "end-1c")
+            count = full_text.count(find_txt)
+            if count == 0:
+                self.status.set("No matches found")
+                messagebox.showinfo("Find/Replace", f"No matches found for {find_txt!r}.", parent=findwin)
+                find_entry.focus_set()
+                return "break"
             new_text = full_text.replace(find_txt, replace_txt)
-            self.txtarea.delete("1.0",END)
-            self.txtarea.insert("1.0", new_text)
-            findwin.destroy()
-            self.status.set("Find and Replace Done")
-        findwin = Toplevel(self.root)
-        findwin.title("Find/Replace")
-        findwin.geometry("300x150")
-        Label(findwin,text="Find:").pack(pady=5)
-        find_entry = Entry(findwin)
-        find_entry.pack(pady=5)
-        Label(findwin,text="Replace:").pack(pady=5)
-        replace_entry = Entry(findwin)
-        replace_entry.pack(pady=5)
-        Button(findwin,text="Replace",command=do_find_replace).pack(pady=20)
+            if new_text != full_text:
+                self._replace_buffer(new_text)
+            close_find()
+            noun = "match" if count == 1 else "matches"
+            self.status.set(f"Replaced {count} {noun}")
+            return "break"
+
+        container = tk.Frame(findwin, padx=16, pady=12)
+        container.pack(fill=tk.BOTH, expand=True)
+        tk.Label(container, text="Find:").grid(row=0, column=0, sticky=tk.W, pady=4)
+        find_entry = tk.Entry(container, width=28)
+        find_entry.grid(row=0, column=1, padx=(8, 0), pady=4)
+        tk.Label(container, text="Replace:").grid(row=1, column=0, sticky=tk.W, pady=4)
+        replace_entry = tk.Entry(container, width=28)
+        replace_entry.grid(row=1, column=1, padx=(8, 0), pady=4)
+        buttons = tk.Frame(container)
+        buttons.grid(row=2, column=0, columnspan=2, pady=(12, 0))
+        tk.Button(buttons, text="Replace All", command=do_find_replace).pack(side=tk.LEFT, padx=4)
+        tk.Button(buttons, text="Cancel", command=close_find).pack(side=tk.LEFT, padx=4)
+        find_entry.bind("<Return>", do_find_replace)
+        replace_entry.bind("<Return>", do_find_replace)
+        findwin.bind("<Escape>", close_find)
+        findwin.protocol("WM_DELETE_WINDOW", close_find)
+        self._find_window = findwin
+        self._find_entry = find_entry
+        find_entry.focus_set()
         return "break"
+
     def encode_base64(self):
         try:
             text = self.txtarea.get("1.0", "end-1c")
             encoded = base64.b64encode(text.encode("utf-8")).decode("ascii")
-            self.txtarea.delete("1.0", END)
-            self.txtarea.insert(END, encoded)
-            self.status.set("Text Encoded (Base64)")
         except Exception as e:
-            messagebox.showerror("Exception",e)
+            self.status.set("Base64 Encode Failed")
+            messagebox.showerror("Base64 Error", e, parent=self.root)
+            return
+        if encoded != text:
+            self._replace_buffer(encoded)
+        self.status.set("Text Encoded (Base64)")
+
     def decode_base64(self):
         try:
             text = self.txtarea.get("1.0", "end-1c")
-            decoded = base64.b64decode(text.encode("ascii")).decode("utf-8")
-            self.txtarea.delete("1.0", END)
-            self.txtarea.insert(END, decoded)
-            self.status.set("Text Decoded (Base64)")
+            compact = b"".join(text.encode("ascii").split())
+            decoded = base64.b64decode(compact, validate=True).decode("utf-8")
+        except (binascii.Error, UnicodeError) as e:
+            self.status.set("Base64 Decode Failed")
+            messagebox.showerror("Base64 Error", f"Invalid Base64 UTF-8 input:\n{e}", parent=self.root)
+            return
         except Exception as e:
-            messagebox.showerror("Exception",e)
+            self.status.set("Base64 Decode Failed")
+            messagebox.showerror("Exception", e, parent=self.root)
+            return
+        if decoded != text:
+            self._replace_buffer(decoded)
+        self.status.set("Text Decoded (Base64)")
+
     # Backwards-compatible aliases
     encrypt = encode_base64
     decrypt = decode_base64
+
     def infoabout(self):
-        messagebox.showinfo("About NeoEdit","NeoEdit is an enhanced text editor for all your editing needs!")
+        messagebox.showinfo(
+            "About NeoEdit",
+            "NeoEdit is an enhanced text editor for all your editing needs!",
+            parent=self.root,
+        )
+
+    def _bind_shortcut(self, key, handler, shift=False):
+        lower = key.lower()
+        upper = key.upper()
+        modifiers = ("Control", "Command") if self._is_aqua else ("Control",)
+        for mod in modifiers:
+            if shift:
+                sequences = (f"<{mod}-Shift-{upper}>", f"<{mod}-Shift-{lower}>")
+            else:
+                sequences = (f"<{mod}-{lower}>", f"<{mod}-{upper}>")
+            for seq in sequences:
+                self.root.bind(seq, handler)
+                self.txtarea.bind(seq, handler)
+
     def shortcuts(self):
-        self.txtarea.bind("<Control-n>",self.newfile)
-        self.txtarea.bind("<Control-o>",self.openfile)
-        self.txtarea.bind("<Control-s>",self.savefile)
-        self.txtarea.bind("<Control-Shift-S>",self.saveasfile)
-        self.txtarea.bind("<Control-q>",self.exit)
-        self.txtarea.bind("<Control-x>",self.cut)
-        self.txtarea.bind("<Control-c>",self.copy)
-        self.txtarea.bind("<Control-v>",self.paste)
-        self.txtarea.bind("<Control-z>",self.undo)
-        self.txtarea.bind("<Control-y>",self.redo)
-        self.txtarea.bind("<Control-f>",self.find_replace)
+        self._bind_shortcut("n", self.newfile)
+        self._bind_shortcut("o", self.openfile)
+        self._bind_shortcut("s", self.savefile)
+        self._bind_shortcut("s", self.saveasfile, shift=True)
+        self._bind_shortcut("q", self.exit)
+        self._bind_shortcut("x", self.cut)
+        self._bind_shortcut("c", self.copy)
+        self._bind_shortcut("v", self.paste)
+        self._bind_shortcut("z", self.undo)
+        self._bind_shortcut("y", self.redo)
+        self._bind_shortcut("z", self.redo, shift=True)
+        self._bind_shortcut("f", self.find_replace)
+
 
 if __name__ == "__main__":
-    root = Tk()
+    root = tk.Tk()
     NeoEdit(root)
     root.mainloop()
