@@ -1,8 +1,44 @@
 # Importing Required libraries & Modules
 import base64
 import binascii
+import os
+from pathlib import Path
+import stat
+import tempfile
 import tkinter as tk
 from tkinter import filedialog, messagebox
+
+
+def _atomic_save(path, data):
+    """Replace a document only after its full contents are on disk."""
+    target = Path(path).resolve()
+    try:
+        mode = target.stat().st_mode
+    except FileNotFoundError:
+        mode = None
+    else:
+        if not stat.S_ISREG(mode):
+            raise OSError(f"Not a regular file: {target}")
+        if not os.access(target, os.W_OK):
+            raise PermissionError(f"Cannot write to {target}")
+
+    # Use the destination filesystem so the final rename is atomic. Close
+    # the temporary file first because Windows cannot replace an open file.
+    options = {"mode": "w", "encoding": "utf-8"} if isinstance(data, str) else {"mode": "wb"}
+    temp = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=target.parent, delete=False, **options) as out:
+            temp = Path(out.name)
+            out.write(data)
+            out.flush()
+            if mode is not None:
+                temp.chmod(mode & 0o777)
+            os.fsync(out.fileno())
+        os.replace(temp, target)
+        temp = None
+    finally:
+        if temp is not None:
+            temp.unlink(missing_ok=True)
 
 
 # Defining NeoEdit Class
@@ -124,9 +160,7 @@ class NeoEdit:
     def _write_file(self, path):
         try:
             data = self.txtarea.get("1.0", "end-1c")
-            data.encode("utf-8")
-            with open(path, "w", encoding="utf-8") as outfile:
-                outfile.write(data)
+            _atomic_save(path, data)
         except Exception as e:
             self.status.set("Failed to Save File")
             messagebox.showerror("Exception", e, parent=self.root)
@@ -246,7 +280,7 @@ class NeoEdit:
                         pdf.multi_cell(0, 10, safe_line)
                     else:
                         pdf.ln(10)
-                pdf.output(pdf_filename)
+                _atomic_save(pdf_filename, pdf.output())
                 self.status.set("Exported to PDF Successfully")
         except Exception as e:
             self.status.set("PDF Export Failed")

@@ -6,7 +6,7 @@ import tkinter as tk
 import unittest
 import warnings
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 EDITOR_PATH = Path(__file__).resolve().parents[1] / "NeoEdit.pyw"
 NeoEdit = runpy.run_path(str(EDITOR_PATH))["NeoEdit"]
@@ -35,6 +35,57 @@ def _find_widgets(parent, widget_type):
             found.append(child)
         found.extend(_find_widgets(child, widget_type))
     return found
+
+
+class SaveTests(unittest.TestCase):
+    """Test real filesystem operations without needing a display."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name) / "note.txt"
+        self.path.write_bytes(b"original")
+        self.editor = NeoEdit.__new__(NeoEdit)
+        self.editor.root = Mock()
+        self.editor.title = Mock()
+        self.editor.status = Mock()
+        self.editor.filename = "previous.txt"
+        self.editor.txtarea = Mock()
+        self.editor.txtarea.get.return_value = "replacement"
+
+    def test_failed_save_keeps_original_and_buffer_state(self):
+        for operation in ("os.fsync", "os.replace"):
+            with self.subTest(operation=operation), \
+                    patch(operation, side_effect=OSError("save failed")), \
+                    patch("tkinter.messagebox.showerror") as error:
+                self.assertFalse(self.editor._write_file(str(self.path)))
+                error.assert_called_once()
+                self.assertEqual(self.path.read_bytes(), b"original")
+                self.assertEqual(list(self.path.parent.iterdir()), [self.path])
+                self.assertEqual(self.editor.filename, "previous.txt")
+                self.editor.txtarea.edit_modified.assert_not_called()
+
+    def test_binary_export_is_also_atomic(self):
+        save = NeoEdit.export_pdf.__globals__["_atomic_save"]
+        with patch("os.replace", side_effect=OSError("replace failed")), self.assertRaises(OSError):
+            save(self.path, bytearray(b"%PDF-1.4"))
+        self.assertEqual(self.path.read_bytes(), b"original")
+        save(self.path, bytearray(b"%PDF-1.4"))
+        self.assertEqual(self.path.read_bytes(), b"%PDF-1.4")
+
+    def test_save_preserves_permissions_and_symlink(self):
+        link = self.path.with_name("link.txt")
+        try:
+            link.symlink_to(self.path)
+        except (OSError, NotImplementedError):
+            self.skipTest("Symlinks unavailable")
+        self.path.chmod(0o640)
+        mode = self.path.stat().st_mode
+        self.assertTrue(self.editor._write_file(str(link)))
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(self.path.read_bytes(), b"replacement")
+        self.assertEqual(self.path.stat().st_mode, mode)
+        self.assertEqual(self.editor.filename, str(link))
 
 
 class EditorTests(unittest.TestCase):
