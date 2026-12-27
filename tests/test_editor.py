@@ -84,6 +84,70 @@ class SaveTests(unittest.TestCase):
         self.assertTrue(self.editor._write_file(copy))
         self.assertEqual(copy.read_bytes(), ("new" + os.linesep + "file").encode())
 
+    def open_note(self, path=None):
+        self.editor.txtarea.edit_modified.return_value = False
+        with patch("tkinter.filedialog.askopenfilename", return_value=str(path or self.path)):
+            self.editor.openfile()
+        self.editor.txtarea.edit_modified.reset_mock()
+        self.editor.txtarea.edit_modified.return_value = True
+
+    def test_external_edit_with_same_size_and_timestamp_requires_a_separate_copy(self):
+        self.open_note()
+        before = self.path.stat()
+        self.path.write_bytes(b"external")
+        os.utime(self.path, ns=(before.st_atime_ns, before.st_mtime_ns))
+        with patch("tkinter.messagebox.showwarning") as warning:
+            self.assertFalse(self.editor._save_file())
+            warning.assert_called_once()
+        self.assertEqual(self.path.read_bytes(), b"external")
+        self.editor.txtarea.edit_modified.assert_not_called()
+        self.assertEqual(self.editor.filename, str(self.path))
+        copy = self.path.with_name("copy.txt")
+        with patch("tkinter.filedialog.asksaveasfilename", return_value=str(copy)):
+            self.assertTrue(self.editor._save_as_file())
+        self.assertEqual(copy.read_bytes(), b"replacement")
+        self.editor.txtarea.get.return_value = "second edit"
+        self.assertTrue(self.editor._save_file())
+        self.assertEqual(copy.read_bytes(), b"second edit")
+        copy.write_bytes(b"changed")
+        with patch("tkinter.messagebox.showwarning"):
+            self.assertFalse(self.editor._save_file())
+        self.assertEqual(copy.read_bytes(), b"changed")
+
+    def test_deletion_blocks_save_and_discard(self):
+        self.open_note()
+        self.path.unlink()
+        with patch("tkinter.messagebox.askyesnocancel", return_value=True), \
+                patch("tkinter.messagebox.showwarning") as warning:
+            self.assertFalse(self.editor._confirm_discard_changes())
+            warning.assert_called_once()
+        self.assertFalse(self.path.exists())
+        self.assertTrue(self.editor.is_modified())
+
+    def test_conflict_during_write_cleans_up_and_keeps_newer_contents(self):
+        self.open_note()
+        with patch("os.fsync", side_effect=lambda _: self.path.write_bytes(b"late edit")), \
+                patch("tkinter.messagebox.showwarning"):
+            self.assertFalse(self.editor._save_file())
+        self.assertEqual(self.path.read_bytes(), b"late edit")
+        self.assertEqual(list(self.path.parent.iterdir()), [self.path])
+
+    def test_link_retargeted_between_open_and_save(self):
+        link = self.path.with_name("alias")
+        other = self.path.with_name("other")
+        other.write_bytes(b"original")
+        try:
+            link.symlink_to(self.path)
+        except (OSError, NotImplementedError):
+            self.skipTest("Symlinks unavailable")
+        self.open_note(link)
+        link.unlink()
+        link.symlink_to(other)
+        with patch("tkinter.messagebox.showwarning"):
+            self.assertFalse(self.editor._save_file())
+        self.assertEqual(other.read_bytes(), b"original")
+        self.assertEqual(self.path.read_bytes(), b"original")
+
     def test_failed_save_keeps_original_and_buffer_state(self):
         for operation in ("os.fsync", "os.replace"):
             with self.subTest(operation=operation), \
@@ -146,6 +210,21 @@ class EditorTests(unittest.TestCase):
         self.assertFalse(self.editor.is_modified())
         self.editor.undo()
         self.assertEqual(self.editor.txtarea.get("1.0", "end-1c"), path.read_text(encoding="utf-8"))
+
+    def test_external_edit_leaves_unsaved_text_open_in_tk(self):
+        path = self.folder / "shared.txt"
+        path.write_bytes(b"first")
+        self.editor.txtarea.edit_modified(False)
+        with patch("tkinter.filedialog.askopenfilename", return_value=str(path)):
+            self.editor.openfile()
+        self.editor.txtarea.insert("end-1c", " local")
+        path.write_bytes(b"external")
+        with patch("tkinter.messagebox.showwarning") as warning:
+            self.editor.savefile()
+            warning.assert_called_once()
+        self.assertTrue(self.editor.is_modified())
+        self.assertEqual(self.editor.txtarea.get("1.0", "end-1c"), "first local")
+        self.assertEqual(path.read_bytes(), b"external")
 
     def test_windows_file_keeps_newlines_after_editing_in_tk(self):
         path = self.folder / "windows.txt"

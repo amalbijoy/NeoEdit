@@ -1,6 +1,7 @@
 # Importing Required libraries & Modules
 import base64
 import binascii
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -10,7 +11,26 @@ import tkinter as tk
 from tkinter import filedialog, messagebox
 
 
-def _atomic_save(path, data):
+class DocumentChangedError(OSError):
+    """The saved document no longer matches the version being edited."""
+
+
+def _verify_version(path, target, expected):
+    saved_target, digest = expected
+    if target != saved_target or Path(path).resolve() != saved_target:
+        raise DocumentChangedError("The file now points to a different location.")
+    try:
+        current = hashlib.sha256()
+        with target.open("rb") as stream:
+            for block in iter(lambda: stream.read(1024 * 1024), b""):
+                current.update(block)
+    except FileNotFoundError as exc:
+        raise DocumentChangedError("The file was removed or renamed.") from exc
+    if current.digest() != digest:
+        raise DocumentChangedError("The file has changed on disk.")
+
+
+def _atomic_save(path, data, expected=None):
     """Replace a document only after its full contents are on disk."""
     target = Path(path).resolve()
     try:
@@ -36,8 +56,13 @@ def _atomic_save(path, data):
             if mode is not None:
                 temp.chmod(mode & 0o777)
             os.fsync(out.fileno())
+        # Recheck after flushing the temporary file so a change during the
+        # write also leaves the external version alone.
+        if expected is not None:
+            _verify_version(path, target, expected)
         os.replace(temp, target)
         temp = None
+        return target
     finally:
         if temp is not None:
             temp.unlink(missing_ok=True)
@@ -48,6 +73,7 @@ class NeoEdit:
     # Tk edits LF text. Translate at the file boundary only, including Save As.
     _newline = os.linesep
     _mixed_endings = ()
+    _file_version = None
 
     # Defining Constructor
     def __init__(self, root):
@@ -172,12 +198,27 @@ class NeoEdit:
                 data = re.sub("\n", lambda _: next(endings, self._newline), data)
             else:
                 data = data.replace("\n", self._newline)
-            _atomic_save(path, data)
+            expected = self._file_version
+            if expected and Path(path).absolute() != Path(self.filename).absolute() \
+                    and Path(path).resolve() != expected[0]:
+                expected = None  # Save As to a separate document
+            encoded = data.encode("utf-8")
+            digest = hashlib.sha256(encoded).digest()
+            target = _atomic_save(path, encoded, expected)
+        except DocumentChangedError as exc:
+            self.status.set("Save stopped — file changed on disk")
+            messagebox.showwarning(
+                "File changed on disk",
+                f"{exc}\nYour edits are still open. Use Save As to save a separate copy.",
+                parent=self.root,
+            )
+            return False
         except Exception as e:
             self.status.set("Failed to Save File")
             messagebox.showerror("Exception", e, parent=self.root)
             return False
         self.filename = path
+        self._file_version = (target, digest)
         self.txtarea.edit_modified(False)
         self.settitle()
         self.status.set("Saved Successfully")
@@ -215,6 +256,7 @@ class NeoEdit:
         self.filename = None
         self._newline = os.linesep
         self._mixed_endings = ()
+        self._file_version = None
         self.settitle()
         self.status.set("New File Created")
         return "break"
@@ -230,9 +272,11 @@ class NeoEdit:
             )
             if not selected_file:
                 return "break"
-            with open(selected_file, "r", encoding="utf-8", newline="") as infile:
+            target = Path(selected_file).resolve()
+            with open(target, "r", encoding="utf-8", newline="") as infile:
                 content = infile.read()
                 newline = infile.newlines or os.linesep
+            digest = hashlib.sha256(content.encode("utf-8")).digest()
             mixed = ()
             if isinstance(newline, tuple):
                 # Preserve each existing separator by position in mixed files.
@@ -258,6 +302,7 @@ class NeoEdit:
         self.txtarea.edit_reset()
         self.txtarea.edit_modified(False)
         self.filename = selected_file
+        self._file_version = (target, digest)
         self._newline = newline
         self._mixed_endings = mixed
         self.settitle()
