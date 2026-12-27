@@ -1,4 +1,5 @@
 import base64
+import os
 import runpy
 import sys
 import tempfile
@@ -52,6 +53,36 @@ class SaveTests(unittest.TestCase):
         self.editor.filename = "previous.txt"
         self.editor.txtarea = Mock()
         self.editor.txtarea.get.return_value = "replacement"
+
+    def test_open_save_preserves_existing_line_endings_byte_for_byte(self):
+        self.editor.txtarea.edit_modified.return_value = False
+        for raw in (b"one\r\ntwo\r\n", b"one\r\ntwo", b"one\ntwo\n", b"one\rtwo\r",
+                    b"\xef\xbb\xbfone\r\ntwo\nthree\rfour", b"", b"one"):
+            with self.subTest(raw=raw), patch("tkinter.filedialog.askopenfilename",
+                                             return_value=str(self.path)):
+                self.path.write_bytes(raw)
+                self.editor.openfile()
+                text = self.editor.txtarea.insert.call_args.args[1]
+                self.assertNotIn("\r", text)
+                self.editor.txtarea.get.return_value = text
+                self.editor.savefile()
+                self.assertEqual(self.path.read_bytes(), raw)
+
+    def test_edited_save_as_uses_document_endings_and_new_resets_them(self):
+        self.editor.txtarea.edit_modified.return_value = False
+        self.path.write_bytes(b"one\r\ntwo")
+        with patch("tkinter.filedialog.askopenfilename", return_value=str(self.path)):
+            self.editor.openfile()
+        self.editor.txtarea.get.return_value = "one\ntwo\nthree"
+        copy = self.path.with_name("copy.txt")
+        with patch("tkinter.filedialog.asksaveasfilename", return_value=str(copy)):
+            self.editor.saveasfile()
+        self.assertEqual(copy.read_bytes(), b"one\r\ntwo\r\nthree")
+        self.assertEqual(self.path.read_bytes(), b"one\r\ntwo")
+        self.editor.newfile()
+        self.editor.txtarea.get.return_value = "new\nfile"
+        self.assertTrue(self.editor._write_file(copy))
+        self.assertEqual(copy.read_bytes(), ("new" + os.linesep + "file").encode())
 
     def test_failed_save_keeps_original_and_buffer_state(self):
         for operation in ("os.fsync", "os.replace"):
@@ -115,6 +146,17 @@ class EditorTests(unittest.TestCase):
         self.assertFalse(self.editor.is_modified())
         self.editor.undo()
         self.assertEqual(self.editor.txtarea.get("1.0", "end-1c"), path.read_text(encoding="utf-8"))
+
+    def test_windows_file_keeps_newlines_after_editing_in_tk(self):
+        path = self.folder / "windows.txt"
+        path.write_bytes(b"first\r\nsecond")
+        self.editor.txtarea.edit_modified(False)
+        with patch("tkinter.filedialog.askopenfilename", return_value=str(path)):
+            self.editor.openfile()
+        self.assertEqual(self.editor.txtarea.get("1.0", "end-1c"), "first\nsecond")
+        self.editor.txtarea.insert("end-1c", "\nthird")
+        self.assertTrue(self.editor._save_file())
+        self.assertEqual(path.read_bytes(), b"first\r\nsecond\r\nthird")
 
     def test_base64_round_trip(self):
         original = "Hello, ప్రపంచం!\nSecond line"

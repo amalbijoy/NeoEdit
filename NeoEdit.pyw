@@ -3,6 +3,7 @@ import base64
 import binascii
 import os
 from pathlib import Path
+import re
 import stat
 import tempfile
 import tkinter as tk
@@ -24,10 +25,11 @@ def _atomic_save(path, data):
 
     # Use the destination filesystem so the final rename is atomic. Close
     # the temporary file first because Windows cannot replace an open file.
-    options = {"mode": "w", "encoding": "utf-8"} if isinstance(data, str) else {"mode": "wb"}
+    if isinstance(data, str):
+        data = data.encode("utf-8")
     temp = None
     try:
-        with tempfile.NamedTemporaryFile(dir=target.parent, delete=False, **options) as out:
+        with tempfile.NamedTemporaryFile(mode="wb", dir=target.parent, delete=False) as out:
             temp = Path(out.name)
             out.write(data)
             out.flush()
@@ -43,6 +45,10 @@ def _atomic_save(path, data):
 
 # Defining NeoEdit Class
 class NeoEdit:
+    # Tk edits LF text. Translate at the file boundary only, including Save As.
+    _newline = os.linesep
+    _mixed_endings = ()
+
     # Defining Constructor
     def __init__(self, root):
         # Assigning root
@@ -160,6 +166,12 @@ class NeoEdit:
     def _write_file(self, path):
         try:
             data = self.txtarea.get("1.0", "end-1c")
+            data = data.replace("\r\n", "\n").replace("\r", "\n")
+            if self._mixed_endings:
+                endings = iter(self._mixed_endings)
+                data = re.sub("\n", lambda _: next(endings, self._newline), data)
+            else:
+                data = data.replace("\n", self._newline)
             _atomic_save(path, data)
         except Exception as e:
             self.status.set("Failed to Save File")
@@ -201,6 +213,8 @@ class NeoEdit:
         self.txtarea.edit_reset()
         self.txtarea.edit_modified(False)
         self.filename = None
+        self._newline = os.linesep
+        self._mixed_endings = ()
         self.settitle()
         self.status.set("New File Created")
         return "break"
@@ -216,8 +230,15 @@ class NeoEdit:
             )
             if not selected_file:
                 return "break"
-            with open(selected_file, "r", encoding="utf-8") as infile:
+            with open(selected_file, "r", encoding="utf-8", newline="") as infile:
                 content = infile.read()
+                newline = infile.newlines or os.linesep
+            mixed = ()
+            if isinstance(newline, tuple):
+                # Preserve each existing separator by position in mixed files.
+                mixed = tuple(re.findall(r"\r\n?|\n", content))
+                newline = mixed[0]
+            content = content.replace("\r\n", "\n").replace("\r", "\n")
         except UnicodeDecodeError as e:
             self.status.set("Failed to Open File (Not UTF-8)")
             messagebox.showerror(
@@ -237,6 +258,8 @@ class NeoEdit:
         self.txtarea.edit_reset()
         self.txtarea.edit_modified(False)
         self.filename = selected_file
+        self._newline = newline
+        self._mixed_endings = mixed
         self.settitle()
         self.status.set("Opened Successfully")
         return "break"
